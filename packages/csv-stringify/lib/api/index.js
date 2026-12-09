@@ -1,5 +1,6 @@
 import { get } from "../utils/get.js";
 import { is_object } from "../utils/is_object.js";
+import { escape_formula } from "../utils/formula.js";
 import { normalize_columns } from "./normalize_columns.js";
 import { normalize_options } from "./normalize_options.js";
 const bom_utf8 = Buffer.from([239, 187, 191]);
@@ -213,6 +214,20 @@ const stringifier = function (options, state, info) {
               ),
             ];
           }
+          // See https://github.com/adaltas/node-csv/pull/387
+          // More about CSV injection or formula injection, when websites embed
+          // untrusted input inside CSV files:
+          // https://owasp.org/www-community/attacks/CSV_Injection
+          // http://georgemauer.net/2017/10/07/csv-injection.html
+          // Apple Numbers unicode normalization is empirical from testing.
+          // The encoding is reversible through `unescape_formula`. It runs
+          // before quoting so a marker added to a field needing quotes is
+          // quoted together with the rest of the field.
+          const unescaped = value;
+          if (escape_formulas) {
+            value = escape_formula(value, field);
+          }
+          const formulaEscaped = value !== unescaped;
           const containsdelimiter = emits_separator(value, [delimiter]);
           const containsQuote = quote !== "" && value.indexOf(quote) >= 0;
           const containsEscape = value.indexOf(escape) >= 0 && escape !== quote;
@@ -223,37 +238,13 @@ const stringifier = function (options, state, info) {
           ]);
           const quotedString = quoted_string && typeof field === "string";
           const quotedMatch = matches_quoted_match(value, quoted_match);
-          // See https://github.com/adaltas/node-csv/pull/387
-          // More about CSV injection or formula injection, when websites embed
-          // untrusted input inside CSV files:
-          // https://owasp.org/www-community/attacks/CSV_Injection
-          // http://georgemauer.net/2017/10/07/csv-injection.html
-          // Apple Numbers unicode normalization is empirical from testing
-          if (escape_formulas) {
-            switch (value[0]) {
-              case "-":
-                if (typeof field === "number" || typeof field === "bigint") {
-                  break;
-                }
-                value = `'${value}`;
-                break;
-              case "=":
-              case "+":
-              case "@":
-              case "\t":
-              case "\r":
-              case "\uFF1D": // Unicode '='
-              case "\uFF0B": // Unicode '+'
-              case "\uFF0D": // Unicode '-'
-              case "\uFF20": // Unicode '@'
-                value = `'${value}`;
-                break;
-            }
-          }
           const shouldQuote =
             (containsQuote === true &&
               (relax_quotes === false ||
                 value.trimStart().startsWith(quote))) ||
+            // A tab is inert while unquoted, but a tab carrying the formula
+            // marker must be quoted or `parse` cannot round-trip the marker.
+            (formulaEscaped === true && value.indexOf("\t") >= 0) ||
             containsdelimiter ||
             containsRecordDelimiter ||
             quoted ||

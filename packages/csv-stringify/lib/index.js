@@ -8,6 +8,7 @@ additional information.
 import { Transform } from "stream";
 import { CsvError } from "./api/CsvError.js";
 import { is_object } from "./utils/is_object.js";
+import { unescape_formula } from "./utils/formula.js";
 import { stringifier } from "./api/index.js";
 import { normalize_options } from "./api/normalize_options.js";
 
@@ -115,4 +116,10 @@ const stringify = function () {
   return stringifier;
 };
 
-export { stringify, CsvError, Stringifier, normalize_options };
+export {
+  stringify,
+  CsvError,
+  Stringifier,
+  normalize_options,
+  unescape_formula,
+};

@@ -7,6 +7,7 @@ additional information.
 
 import { stringifier } from "./api/index.js";
 import { normalize_options } from "./api/normalize_options.js";
+import { unescape_formula } from "./utils/formula.js";
 
 const stringify = function (records, opts = {}) {
   const data = [];
@@ -38,4 +39,4 @@ const stringify = function (records, opts = {}) {
   return data.join("");
 };
 
-export { stringify, normalize_options };
+export { stringify, normalize_options, unescape_formula };

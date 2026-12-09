@@ -11,6 +11,7 @@ export type CastReturnObject = { value: string | null | undefined } & Pick<
   | "delimiter"
   | "escape"
   | "quote"
+  | "relax_quotes"
   | "quoted"
   | "quoted_empty"
   | "quoted_string"
@@ -90,6 +91,12 @@ export interface OptionsNormalized extends stream.TransformOptions {
    */
   quote: string;
   /**
+   * Preserve interior quotes in unquoted fields when quoting is enabled, defaults to false.
+   * Fields containing delimiters, line breaks, or leading quotes are still quoted.
+   * Parse this non-RFC 4180 output with `relax_quotes: true`.
+   */
+  relax_quotes: boolean;
+  /**
    * Boolean, default to false, quote all the non-empty fields even if not required.
    */
   quoted: boolean;
@@ -120,7 +127,17 @@ export interface OptionsNormalized extends stream.TransformOptions {
    */
   quote_record_delimiter: boolean;
   /**
-   * Boolean, default to false, if true, fields that begin with `=`, `+`, `-`, `@`, `\t`, or `\r` will be prepended with a `'` to protect against csv injection attacks
+   * Boolean, default to false. When true, fields that a spreadsheet could
+   * interpret as a formula are neutralized so no application can execute
+   * them. This covers fields beginning with `=`, `+`, `-`, `@`, `\t` or `\r`,
+   * the same characters reached after leading spaces, and their full width
+   * equivalents.
+   *
+   * The field is prefixed with a leading apostrophe `'`; any apostrophe
+   * already present is doubled. Fields starting with an apostrophe are
+   * encoded the same way, making the transform bijective. Decode a parsed
+   * field back to its exact original value with {@link unescape_formula}.
+   * Numeric and bigint values are never encoded.
    */
   escape_formulas: boolean;
 }
@@ -179,6 +196,12 @@ export interface Options extends stream.TransformOptions {
    */
   quote?: string | Buffer | boolean;
   /**
+   * Preserve interior quotes in unquoted fields when quoting is enabled, defaults to false.
+   * Fields containing delimiters, line breaks, or leading quotes are still quoted.
+   * Parse this non-RFC 4180 output with `relax_quotes: true`.
+   */
+  relax_quotes?: boolean;
+  /**
    * Boolean, default to false, quote all the non-empty fields even if not required.
    */
   quoted?: boolean;
@@ -209,7 +232,9 @@ export interface Options extends stream.TransformOptions {
    */
   quote_record_delimiter?: boolean;
   /**
-   * Boolean, default to false, if true, fields that begin with `=`, `+`, `-`, `@`, `\t`, or `\r` will be prepended with a `'` to protect against csv injection attacks
+   * Boolean, default to false. When true, formula-like fields are encoded
+   * with a leading apostrophe to prevent csv injection. The encoding is
+   * reversible, see {@link unescape_formula}.
    */
   escape_formulas?: boolean;
 }
@@ -261,3 +286,15 @@ declare function normalize_options(
   opts: Options,
 ): [CsvError, OptionsNormalized];
 export { normalize_options };
+
+/////////////////////////////////////////////////////// unescape_formula
+
+/**
+ * Decode one field produced with the `escape_formulas` option back to its
+ * exact original value. Parse the CSV first, then apply this function to each
+ * field. Fields without the leading apostrophe, and non-string values, are
+ * returned untouched.
+ */
+declare function unescape_formula(value: string): string;
+declare function unescape_formula<T>(value: T): T;
+export { unescape_formula };

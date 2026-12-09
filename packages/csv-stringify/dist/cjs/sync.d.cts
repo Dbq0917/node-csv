@@ -12,6 +12,7 @@ export {
   ColumnOption,
   CastingContext,
   normalize_options,
+  unescape_formula,
   Options,
   OptionsNormalized,
 } from "./index.cjs";

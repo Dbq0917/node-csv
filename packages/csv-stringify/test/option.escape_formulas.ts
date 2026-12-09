@@ -25,6 +25,10 @@ describe("Option `escape_formulas`", function () {
         ["\uFF0Dj", 10],
         ["\uFF20k", 11],
         ["\uFF0Cl", 12], // \uFF0C is 'full width comma' and should not be escaped
+        ["'m", 13],
+        [" =n", 14],
+        ["  @o", 15],
+        ["\t=p", 16],
       ],
       {
         escape_formulas: true,
@@ -38,7 +42,9 @@ describe("Option `escape_formulas`", function () {
             "'+b,2",
             "'-c,3",
             "'@d,4",
-            "'\te,5",
+            // A bare leading tab is itself a trigger; it also forces quoting
+            // so the marker round-trips through `parse`.
+            '"\'\te",5',
             // The carriage return forces quoting so the field round-trips.
             '"\'\rf",6',
             "g,7",
@@ -47,6 +53,15 @@ describe("Option `escape_formulas`", function () {
             "'\uFF0Dj,10",
             "'\uFF20k,11",
             "\uFF0Cl,12",
+            // The marker itself is doubled and the field is encoded so the
+            // transform stays reversible.
+            "'''m,13",
+            // Leading spaces are skipped before testing for a trigger.
+            "' =n,14",
+            "'  @o,15",
+            // The leading tab is a trigger and the embedded tab forces
+            // quoting, so the marker ends up inside the quotes.
+            '"\'\t=p",16',
           ].join("\n"),
         );
         next();

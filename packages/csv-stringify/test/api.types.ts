@@ -4,6 +4,7 @@ import {
   CastingContext,
   Options,
   Stringifier,
+  unescape_formula,
 } from "../lib/index.js";
 
 describe("API Types", function () {
@@ -178,6 +179,18 @@ describe("API Types", function () {
         const records: number = context.records;
         return [column, header, index, records];
       };
+    });
+  });
+
+  describe("unescape_formula", function () {
+    it("decodes a string field", function () {
+      const decoded: string = unescape_formula("'=cmd");
+      decoded.should.eql("=cmd");
+    });
+
+    it("returns non-string values untouched", function () {
+      const value: number = unescape_formula(42);
+      value.should.eql(42);
     });
   });
 });

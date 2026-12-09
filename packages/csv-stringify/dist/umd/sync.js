@@ -2079,6 +2079,79 @@
               return typeof obj === "object" && obj !== null && !Array.isArray(obj);
             };
 
+            // CSV formula injection (a.k.a. CSV injection) defense.
+            //
+            // Spreadsheet applications treat a field whose first significant character is
+            // one of the formula triggers below as a formula and may offer to execute it.
+            // The same is true after leading whitespace, which is ignored while the
+            // application decides how to interpret the field. See:
+            // https://owasp.org/www-community/attacks/CSV_Injection
+            //
+            // The defense is fully reversible. Every field that needs protection, as well
+            // as every field starting with the marker itself, is encoded as:
+            //
+            //   marker + field.replaceAll(marker, marker + marker)
+            //
+            // Doubling the marker makes the transform bijective: decoding consumes the
+            // first marker, turns every doubled marker back into one, and therefore always
+            // recovers the exact original field. Fields not encoded never start with the
+            // marker, so encoded output cannot be confused with untouched content.
+            const marker = "'";
+
+            // Formula triggers reached after one or more leading spaces. Spreadsheet
+            // applications ignore leading spaces while deciding whether a field is a
+            // formula, so `"  =cmd"` is executed just like `"=cmd"`.
+            const formula_triggers_after_space = new Set([
+              "=",
+              "+",
+              "-",
+              "@",
+              "\uFF1D", // full width '='
+              "\uFF0B", // full width '+'
+              "\uFF0D", // full width '-'
+              "\uFF20", // full width '@'
+            ]);
+
+            // True when a field opens with a formula trigger. A leading tab or carriage
+            // return is itself a trigger; otherwise leading spaces are skipped before the
+            // remaining triggers are tested, because a tab reached after spaces is plain
+            // whitespace rather than a trigger.
+            const is_formula_field = function (value) {
+              if (value.length === 0) return false;
+              const first = value[0];
+              if (first === "\t" || first === "\r") return true;
+              let index = 0;
+              while (value[index] === " ") index++;
+              const significant = value[index];
+              return (
+                significant !== undefined && formula_triggers_after_space.has(significant)
+              );
+            };
+
+            // Encode one field. Numeric and bigint values are never formulas: a number
+            // such as `-1.5` is interpreted numerically rather than as a formula, and
+            // prefixing it would turn it into text and lose the original type on restore.
+            const escape_formula = function (value, field) {
+              if (
+                value.length === 0 ||
+                (value[0] !== marker && !is_formula_field(value)) ||
+                typeof field === "number" ||
+                typeof field === "bigint"
+              ) {
+                return value;
+              }
+              return marker + value.replaceAll(marker, marker + marker);
+            };
+
+            // Inverse of `escape_formula` for a single field parsed back from a CSV file.
+            // Fields without the leading marker are returned untouched.
+            const unescape_formula = function (value) {
+              if (typeof value !== "string" || value[0] !== marker) {
+                return value;
+              }
+              return value.slice(1).replaceAll(marker + marker, marker);
+            };
+
             const normalize_columns = function (columns) {
               if (columns === undefined || columns === null) {
                 return [undefined, undefined];
@@ -2203,6 +2276,17 @@
                   new CsvError("CSV_OPTION_QUOTE_INVALID_TYPE", [
                     "option `quote` must be a boolean, a buffer or a string,",
                     `got ${JSON.stringify(options.quote)}`,
+                  ]),
+                ];
+              }
+              // Normalize option `relax_quotes`
+              if (options.relax_quotes === undefined || options.relax_quotes === null) {
+                options.relax_quotes = false;
+              } else if (typeof options.relax_quotes !== "boolean") {
+                return [
+                  new CsvError("CSV_OPTION_RELAX_QUOTES_INVALID_TYPE", [
+                    "option `relax_quotes` must be a boolean,",
+                    `got ${JSON.stringify(options.relax_quotes)}`,
                   ]),
                 ];
               }
@@ -2342,6 +2426,8 @@
               // Normalize option `cast`
               if (options.cast === undefined || options.cast === null) {
                 options.cast = {};
+              } else {
+                options.cast = { ...options.cast };
               }
               // Normalize option cast.bigint
               if (options.cast.bigint === undefined || options.cast.bigint === null) {
@@ -2615,6 +2701,7 @@
                       delimiter,
                       escape,
                       quote,
+                      relax_quotes,
                       quoted,
                       quoted_empty,
                       quoted_string,
@@ -2641,6 +2728,20 @@
                           ),
                         ];
                       }
+                      // See https://github.com/adaltas/node-csv/pull/387
+                      // More about CSV injection or formula injection, when websites embed
+                      // untrusted input inside CSV files:
+                      // https://owasp.org/www-community/attacks/CSV_Injection
+                      // http://georgemauer.net/2017/10/07/csv-injection.html
+                      // Apple Numbers unicode normalization is empirical from testing.
+                      // The encoding is reversible through `unescape_formula`. It runs
+                      // before quoting so a marker added to a field needing quotes is
+                      // quoted together with the rest of the field.
+                      const unescaped = value;
+                      if (escape_formulas) {
+                        value = escape_formula(value, field);
+                      }
+                      const formulaEscaped = value !== unescaped;
                       const containsdelimiter = emits_separator(value, [delimiter]);
                       const containsQuote = quote !== "" && value.indexOf(quote) >= 0;
                       const containsEscape = value.indexOf(escape) >= 0 && escape !== quote;
@@ -2651,44 +2752,24 @@
                       ]);
                       const quotedString = quoted_string && typeof field === "string";
                       const quotedMatch = matches_quoted_match(value, quoted_match);
-                      // See https://github.com/adaltas/node-csv/pull/387
-                      // More about CSV injection or formula injection, when websites embed
-                      // untrusted input inside CSV files:
-                      // https://owasp.org/www-community/attacks/CSV_Injection
-                      // http://georgemauer.net/2017/10/07/csv-injection.html
-                      // Apple Numbers unicode normalization is empirical from testing
-                      if (escape_formulas) {
-                        switch (value[0]) {
-                          case "-":
-                            if (typeof field === "number" || typeof field === "bigint") {
-                              break;
-                            }
-                            value = `'${value}`;
-                            break;
-                          case "=":
-                          case "+":
-                          case "@":
-                          case "\t":
-                          case "\r":
-                          case "\uFF1D": // Unicode '='
-                          case "\uFF0B": // Unicode '+'
-                          case "\uFF0D": // Unicode '-'
-                          case "\uFF20": // Unicode '@'
-                            value = `'${value}`;
-                            break;
-                        }
-                      }
                       const shouldQuote =
-                        containsQuote === true ||
+                        (containsQuote === true &&
+                          (relax_quotes === false ||
+                            value.trimStart().startsWith(quote))) ||
+                        // A tab is inert while unquoted, but a tab carrying the formula
+                        // marker must be quoted or `parse` cannot round-trip the marker.
+                        (formulaEscaped === true && value.indexOf("\t") >= 0) ||
                         containsdelimiter ||
                         containsRecordDelimiter ||
                         quoted ||
                         quotedString ||
                         quotedMatch;
+                      // Escape all escape characters if quoted
                       if (shouldQuote === true && containsEscape === true) {
                         value = value.replaceAll(escape, () => escape + escape);
                       }
-                      if (containsQuote === true) {
+                      // Escape all quote characters if quoted
+                      if (shouldQuote === true) {
                         value = value.replaceAll(quote, () => escape + quote);
                       }
                       if (shouldQuote === true) {
@@ -2807,5 +2888,6 @@
 
             exports.normalize_options = normalize_options;
             exports.stringify = stringify;
+            exports.unescape_formula = unescape_formula;
 
 }));
